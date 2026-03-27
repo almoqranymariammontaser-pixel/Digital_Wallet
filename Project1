@@ -1,0 +1,1032 @@
+import tkinter as tk
+from tkinter import ttk, messagebox
+import hashlib
+import json
+import os
+from datetime import datetime
+from abc import ABC, abstractmethod
+
+# =========================
+# 1. Security Manager
+# =========================
+class SecurityManager:
+    """Handles PIN encryption and verification"""
+    
+    @staticmethod
+    def hash_pin(pin):
+        """Encrypt PIN using SHA-256"""
+        return hashlib.sha256(pin.encode()).hexdigest()
+    
+    @staticmethod
+    def verify_pin(input_pin, stored_hash):
+        """Verify if input PIN matches stored hash"""
+        return SecurityManager.hash_pin(input_pin) == stored_hash
+
+
+# =========================
+# 2. Abstract Payment Method (Inheritance & Polymorphism)
+# =========================
+class PaymentMethod(ABC):
+    """Abstract base class for different payment methods"""
+    
+    @abstractmethod
+    def pay(self, amount):
+        """Process payment with specific method"""
+        pass
+
+
+class CardPayment(PaymentMethod):
+    """Credit/Debit card payment implementation"""
+    
+    def pay(self, amount):
+        return f"${amount:,.2f} paid via Credit Card"
+
+
+class WalletPayment(PaymentMethod):
+    """Digital wallet payment implementation"""
+    
+    def pay(self, amount):
+        return f"${amount:,.2f} paid from Wallet Balance"
+
+
+# =========================
+# 3. Transaction Class (For Composition)
+# =========================
+class Transaction:
+    """Represents a financial transaction"""
+    
+    def __init__(self, t_type, amount, target=None):
+        self.type = t_type
+        self.amount = amount
+        self.target = target
+        self.date = datetime.now().strftime("%Y-%m-%d %H:%M")
+    
+    def __str__(self):
+        return f"[{self.date}] {self.type}: ${self.amount:,.2f} {f'→ {self.target}' if self.target else ''}"
+    
+    def generate_receipt(self):
+        """Generate a beautifully formatted receipt for the transaction"""
+        receipt = []
+        
+        # Header
+        receipt.append("╔" + "═" * 48 + "╗")
+        receipt.append("║" + " " * 12 + "🏦 DIGITAL WALLET RECEIPT 🏦" + " " * 11 + "║")
+        receipt.append("╠" + "═" * 48 + "╣")
+        
+        # Transaction details
+        receipt.append("║" + " " * 48 + "║")
+        
+        # Transaction type with emoji
+        type_emoji = "💰" if self.type == "Deposit" else "💸" if self.type == "Withdrawal" else "🔄"
+        receipt.append(f"║  {type_emoji}  Transaction Type:  {self.type:<28} ║")
+        
+        # Amount with currency
+        receipt.append(f"║  💵  Amount:            ${self.amount:>23,.2f} ║")
+        
+        # Date and time
+        receipt.append(f"║  📅  Date & Time:       {self.date:<28} ║")
+        
+        # Recipient if exists
+        if self.target:
+            receipt.append(f"║  👤  Recipient:         {self.target:<28} ║")
+        
+        receipt.append("║" + " " * 48 + "║")
+        
+        # Status
+        receipt.append("╠" + "═" * 48 + "╣")
+        receipt.append("║" + " " * 14 + "✅ STATUS: COMPLETED ✅" + " " * 14 + "║")
+        
+        # Footer
+        receipt.append("╚" + "═" * 48 + "╝")
+        receipt.append(" " * 12 + "Thank you for using Digital Wallet!" + " " * 12)
+        receipt.append(" " * 18 + "Have a great day! 🌟")
+        
+        return "\n".join(receipt)
+
+
+# =========================
+# 4. Wallet Class (Encapsulation & Composition)
+# =========================
+class Wallet:
+    """Digital wallet with balance protection"""
+    
+    def __init__(self):
+        self.__balance = 0  # Encapsulation: private attribute
+        self.transactions = []  # Composition: contains Transaction objects
+    
+    def get_balance(self):
+        """Get current balance"""
+        return self.__balance
+    
+    def deposit(self, amount):
+        """Add money to wallet"""
+        if amount > 0 and amount <= 1000000:  # Max limit $1,000,000
+            self.__balance += amount
+            self.transactions.append(Transaction("Deposit", amount))
+            return True, f"${amount:,.2f} deposited successfully"
+        elif amount > 1000000:
+            return False, "Amount exceeds maximum limit ($1,000,000)"
+        return False, "Invalid amount"
+    
+    def withdraw(self, amount):
+        """Withdraw money from wallet"""
+        if amount > 0 and amount <= self.__balance:
+            self.__balance -= amount
+            self.transactions.append(Transaction("Withdrawal", amount))
+            return True, f"${amount:,.2f} withdrawn successfully"
+        return False, "Insufficient balance"
+    
+    def transfer(self, amount, target_wallet, target_name):
+        """Transfer money to another user"""
+        if amount > 0 and amount <= self.__balance:
+            self.__balance -= amount
+            target_wallet.deposit(amount)
+            self.transactions.append(Transaction("Transfer", amount, target_name))
+            return True, f"${amount:,.2f} transferred to {target_name}"
+        return False, "Insufficient balance"
+    
+    def get_transactions_summary(self):
+        """Get summary of all transactions"""
+        total_in = sum(t.amount for t in self.transactions if t.type == "Deposit")
+        total_out = sum(t.amount for t in self.transactions if t.type in ["Withdrawal", "Transfer"])
+        return total_in, total_out
+
+
+# =========================
+# 5. User Class
+# =========================
+class User:
+    """System user with wallet and authentication"""
+    
+    def __init__(self, username, pin):
+        self.username = username
+        self.__pin = SecurityManager.hash_pin(pin)  # Encrypted PIN
+        self.wallet = Wallet()  # Composition: User has a Wallet
+        self.created_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+    
+    def verify_pin(self, pin):
+        """Authenticate user with PIN"""
+        return SecurityManager.verify_pin(pin, self.__pin)
+    
+    def change_pin(self, old_pin, new_pin):
+        """Change user's PIN"""
+        if self.verify_pin(old_pin):
+            if len(new_pin) == 4 and new_pin.isdigit():
+                self.__pin = SecurityManager.hash_pin(new_pin)
+                return True, "PIN changed successfully"
+            return False, "PIN must be 4 digits"
+        return False, "Invalid current PIN"
+    
+    def to_dict(self):
+        """Convert user data to dictionary for storage"""
+        return {
+            'username': self.username,
+            'pin': self.__pin,
+            'balance': self.wallet.get_balance(),
+            'created_at': self.created_at,
+            'transactions': [(t.type, t.amount, t.target, t.date) for t in self.wallet.transactions]
+        }
+    
+    def restore(self, data):
+        """Restore user data from dictionary"""
+        self.__pin = data['pin']
+        self.wallet._Wallet__balance = data['balance']
+        self.created_at = data.get('created_at', datetime.now().strftime("%Y-%m-%d %H:%M"))
+        
+        # Restore transaction history
+        for t_type, amount, target, date in data.get('transactions', []):
+            t = Transaction(t_type, amount, target)
+            t.date = date
+            self.wallet.transactions.append(t)
+
+
+# =========================
+# 6. Data Manager
+# =========================
+class DataManager:
+    """Handle data persistence"""
+    
+    FILE_NAME = "wallet_data.json"
+    
+    @staticmethod
+    def save(users):
+        """Save all users to JSON file"""
+        try:
+            data = {username: user.to_dict() for username, user in users.items()}
+            with open(DataManager.FILE_NAME, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            return True
+        except Exception as e:
+            print(f"Error saving data: {e}")
+            return False
+    
+    @staticmethod
+    def load():
+        """Load users from JSON file"""
+        if not os.path.exists(DataManager.FILE_NAME):
+            return None
+        
+        try:
+            with open(DataManager.FILE_NAME, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            
+            users = {}
+            for username, user_data in data.items():
+                user = User(username, "0000")
+                user.restore(user_data)
+                users[username] = user
+            
+            return users
+        except Exception as e:
+            print(f"Error loading data: {e}")
+            return None
+
+
+# =========================
+# 7. Modern GUI Application
+# =========================
+class DigitalWalletApp:
+    """Main application with modern UI"""
+    
+    # Color scheme
+    COLORS = {
+        'primary': '#2C3E50',
+        'secondary': '#3498DB',
+        'success': '#27AE60',
+        'danger': '#E74C3C',
+        'warning': '#F39C12',
+        'light': '#ECF0F1',
+        'dark': '#2C3E50',
+        'white': '#FFFFFF'
+    }
+    
+    def __init__(self):
+        self.users = {}
+        self.current_user = None
+        self.load_data()
+        self.create_login_window()
+    
+    @staticmethod
+    def format_currency(amount):
+        """Format amount as currency with proper thousands separators"""
+        try:
+            return f"${amount:,.2f}"
+        except:
+            return f"${amount}"
+    
+    def load_data(self):
+        """Load existing data or create demo users"""
+        loaded = DataManager.load()
+        if loaded:
+            self.users = loaded
+        else:
+            # Demo users for testing
+            self.users = {
+                "john": User("john", "1234"),
+                "emma": User("emma", "1111")
+            }
+            self.users["john"].wallet.deposit(5000)
+            self.users["emma"].wallet.deposit(3000)
+    
+    def save_data(self):
+        """Save all user data"""
+        return DataManager.save(self.users)
+    
+    def center_window(self, window, width, height):
+        """Center window on screen"""
+        screen_width = window.winfo_screenwidth()
+        screen_height = window.winfo_screenheight()
+        x = (screen_width - width) // 2
+        y = (screen_height - height) // 2
+        window.geometry(f"{width}x{height}+{x}+{y}")
+    
+    # ========== Login Window ==========
+    def create_login_window(self):
+        """Create modern login window"""
+        self.login_win = tk.Tk()
+        self.login_win.title("Digital Wallet - Login")
+        self.login_win.configure(bg=self.COLORS['light'])
+        self.center_window(self.login_win, 450, 550)
+        
+        # Main container
+        main_frame = tk.Frame(self.login_win, bg=self.COLORS['white'], relief="flat", bd=0)
+        main_frame.pack(expand=True, fill="both", padx=20, pady=20)
+        
+        # Logo/Title
+        title_label = tk.Label(main_frame, text="💼 Digital Wallet", 
+                               font=("Segoe UI", 24, "bold"), 
+                               bg=self.COLORS['white'], fg=self.COLORS['primary'])
+        title_label.pack(pady=(40, 10))
+        
+        subtitle = tk.Label(main_frame, text="Secure & Fast Money Transfer", 
+                           font=("Segoe UI", 11), 
+                           bg=self.COLORS['white'], fg=self.COLORS['secondary'])
+        subtitle.pack(pady=(0, 40))
+        
+        # Login form
+        form_frame = tk.Frame(main_frame, bg=self.COLORS['white'])
+        form_frame.pack(pady=20)
+        
+        # Username field
+        tk.Label(form_frame, text="Username", font=("Segoe UI", 11), 
+                bg=self.COLORS['white'], fg=self.COLORS['dark']).pack(anchor="w", pady=(0, 5))
+        self.username_entry = tk.Entry(form_frame, font=("Segoe UI", 11), 
+                                       width=30, relief="solid", bd=1)
+        self.username_entry.pack(pady=(0, 15))
+        
+        # PIN field
+        tk.Label(form_frame, text="PIN Code", font=("Segoe UI", 11), 
+                bg=self.COLORS['white'], fg=self.COLORS['dark']).pack(anchor="w", pady=(0, 5))
+        self.pin_entry = tk.Entry(form_frame, show="●", font=("Segoe UI", 11), 
+                                  width=30, relief="solid", bd=1)
+        self.pin_entry.pack(pady=(0, 20))
+        
+        # Login button
+        login_btn = tk.Button(form_frame, text="Sign In", command=self.login,
+                             bg=self.COLORS['secondary'], fg=self.COLORS['white'],
+                             font=("Segoe UI", 12, "bold"), width=25, height=1,
+                             relief="flat", cursor="hand2")
+        login_btn.pack(pady=10)
+        
+        # Divider
+        divider = tk.Frame(main_frame, bg=self.COLORS['light'], height=1)
+        divider.pack(fill="x", pady=20)
+        
+        # Register button
+        register_btn = tk.Button(main_frame, text="Create New Account", 
+                                command=self.show_register,
+                                bg=self.COLORS['white'], fg=self.COLORS['secondary'],
+                                font=("Segoe UI", 10), width=20, relief="flat",
+                                cursor="hand2")
+        register_btn.pack(pady=10)
+        
+        # Bind Enter key
+        self.username_entry.bind('<Return>', lambda e: self.pin_entry.focus())
+        self.pin_entry.bind('<Return>', lambda e: self.login())
+        
+        self.login_win.mainloop()
+    
+    def login(self):
+        """Handle login process"""
+        username = self.username_entry.get().strip()
+        pin = self.pin_entry.get()
+        
+        if username in self.users and self.users[username].verify_pin(pin):
+            self.current_user = self.users[username]
+            self.login_win.destroy()
+            self.create_dashboard()
+        else:
+            messagebox.showerror("Login Failed", "Invalid username or PIN")
+    
+    # ========== Register Window ==========
+    def show_register(self):
+        """Show registration window"""
+        reg_win = tk.Toplevel(self.login_win)
+        reg_win.title("Create Account")
+        reg_win.configure(bg=self.COLORS['light'])
+        self.center_window(reg_win, 400, 550)
+        reg_win.grab_set()  # Make modal
+        
+        # Main container
+        main_frame = tk.Frame(reg_win, bg=self.COLORS['white'], relief="flat")
+        main_frame.pack(expand=True, fill="both", padx=20, pady=20)
+        
+        tk.Label(main_frame, text="📝 Create Account", 
+                font=("Segoe UI", 20, "bold"), 
+                bg=self.COLORS['white'], fg=self.COLORS['primary']).pack(pady=30)
+        
+        # Form fields
+        form_frame = tk.Frame(main_frame, bg=self.COLORS['white'])
+        form_frame.pack(pady=20)
+        
+        tk.Label(form_frame, text="Username", font=("Segoe UI", 11), 
+                bg=self.COLORS['white']).pack(anchor="w", pady=(0, 5))
+        username_entry = tk.Entry(form_frame, font=("Segoe UI", 11), width=30)
+        username_entry.pack(pady=(0, 15))
+        
+        tk.Label(form_frame, text="PIN (4 digits)", font=("Segoe UI", 11), 
+                bg=self.COLORS['white']).pack(anchor="w", pady=(0, 5))
+        pin_entry = tk.Entry(form_frame, show="●", font=("Segoe UI", 11), width=30)
+        pin_entry.pack(pady=(0, 15))
+        
+        tk.Label(form_frame, text="Confirm PIN", font=("Segoe UI", 11), 
+                bg=self.COLORS['white']).pack(anchor="w", pady=(0, 5))
+        confirm_entry = tk.Entry(form_frame, show="●", font=("Segoe UI", 11), width=30)
+        confirm_entry.pack(pady=(0, 20))
+        
+        def register():
+            username = username_entry.get().strip()
+            pin = pin_entry.get()
+            confirm = confirm_entry.get()
+            
+            # Validation
+            if not username or not pin:
+                messagebox.showerror("Error", "All fields are required")
+                return
+            
+            if pin != confirm:
+                messagebox.showerror("Error", "PINs do not match")
+                return
+            
+            if len(pin) != 4 or not pin.isdigit():
+                messagebox.showerror("Error", "PIN must be 4 digits")
+                return
+            
+            if username in self.users:
+                messagebox.showerror("Error", "Username already exists")
+                return
+            
+            # Create user
+            self.users[username] = User(username, pin)
+            self.save_data()
+            messagebox.showinfo("Success", "Account created successfully!")
+            reg_win.destroy()
+        
+        tk.Button(form_frame, text="Create Account", command=register,
+                 bg=self.COLORS['success'], fg='white',
+                 font=("Segoe UI", 11, "bold"), width=25).pack(pady=10)
+    
+    # ========== Dashboard ==========
+    def create_dashboard(self):
+        """Create main dashboard with modern UI"""
+        self.dashboard = tk.Tk()
+        self.dashboard.title(f"Digital Wallet - {self.current_user.username}")
+        self.dashboard.configure(bg=self.COLORS['light'])
+        self.center_window(self.dashboard, 1000, 750)
+        
+        # Header with gradient effect
+        header = tk.Frame(self.dashboard, bg=self.COLORS['primary'], height=140)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+        
+        # User info
+        tk.Label(header, text=f"Welcome back, {self.current_user.username}!", 
+                font=("Segoe UI", 18, "bold"), 
+                bg=self.COLORS['primary'], fg=self.COLORS['white']).pack(pady=(20, 5))
+        
+        # Balance card
+        balance_frame = tk.Frame(header, bg=self.COLORS['secondary'], relief="flat", bd=0)
+        balance_frame.pack(pady=10)
+        
+        tk.Label(balance_frame, text="Current Balance", 
+                font=("Segoe UI", 12), 
+                bg=self.COLORS['secondary'], fg=self.COLORS['white']).pack()
+        
+        self.balance_label = tk.Label(balance_frame, text="", 
+                                      font=("Segoe UI", 32, "bold"), 
+                                      bg=self.COLORS['secondary'], fg=self.COLORS['white'])
+        self.balance_label.pack()
+        
+        # Currency indicator
+        tk.Label(balance_frame, text="USD", 
+                font=("Segoe UI", 9), 
+                bg=self.COLORS['secondary'], fg=self.COLORS['light']).pack()
+        
+        # Main content
+        content = tk.Frame(self.dashboard, bg=self.COLORS['light'])
+        content.pack(expand=True, fill="both", padx=20, pady=20)
+        
+        # Operations card
+        operations_card = tk.Frame(content, bg=self.COLORS['white'], relief="flat", bd=1)
+        operations_card.pack(fill="x", pady=(0, 20))
+        
+        tk.Label(operations_card, text="Quick Actions", 
+                font=("Segoe UI", 14, "bold"), 
+                bg=self.COLORS['white'], fg=self.COLORS['primary']).pack(pady=(15, 10))
+        
+        # Amount input
+        amount_frame = tk.Frame(operations_card, bg=self.COLORS['white'])
+        amount_frame.pack(pady=10)
+        
+        tk.Label(amount_frame, text="Amount ($):", font=("Segoe UI", 11), 
+                bg=self.COLORS['white']).pack(side="left", padx=5)
+        self.amount_entry = tk.Entry(amount_frame, font=("Segoe UI", 11), width=15)
+        self.amount_entry.pack(side="left", padx=5)
+        
+        # Target input
+        target_frame = tk.Frame(operations_card, bg=self.COLORS['white'])
+        target_frame.pack(pady=10)
+        
+        tk.Label(target_frame, text="Transfer to:", font=("Segoe UI", 11), 
+                bg=self.COLORS['white']).pack(side="left", padx=5)
+        self.target_entry = tk.Entry(target_frame, font=("Segoe UI", 11), width=15)
+        self.target_entry.pack(side="left", padx=5)
+        
+        # Action buttons
+        buttons_frame = tk.Frame(operations_card, bg=self.COLORS['white'])
+        buttons_frame.pack(pady=15)
+        
+        btn_style = {"font": ("Segoe UI", 10, "bold"), "width": 12, "height": 1, "cursor": "hand2"}
+        
+        tk.Button(buttons_frame, text="💰 Deposit", command=self.deposit,
+                 bg=self.COLORS['success'], fg='white', **btn_style).pack(side="left", padx=5)
+        
+        tk.Button(buttons_frame, text="💸 Withdraw", command=self.withdraw,
+                 bg=self.COLORS['warning'], fg='white', **btn_style).pack(side="left", padx=5)
+        
+        tk.Button(buttons_frame, text="🔄 Transfer", command=self.transfer,
+                 bg=self.COLORS['secondary'], fg='white', **btn_style).pack(side="left", padx=5)
+        
+        tk.Button(buttons_frame, text="📊 Summary", command=self.show_summary,
+                 bg=self.COLORS['primary'], fg='white', **btn_style).pack(side="left", padx=5)
+        
+        tk.Button(buttons_frame, text="🔑 Change PIN", command=self.change_pin,
+                 bg=self.COLORS['warning'], fg='white', **btn_style).pack(side="left", padx=5)
+        
+        # Transaction history section
+        history_frame = tk.Frame(content, bg=self.COLORS['white'], relief="flat", bd=1)
+        history_frame.pack(expand=True, fill="both")
+        
+        # Title with export button
+        history_header = tk.Frame(history_frame, bg=self.COLORS['white'])
+        history_header.pack(fill="x", pady=(15, 5))
+        
+        tk.Label(history_header, text="Transaction History", 
+                font=("Segoe UI", 14, "bold"), 
+                bg=self.COLORS['white'], fg=self.COLORS['primary']).pack(side="left", padx=10)
+        
+        tk.Button(history_header, text="📥 Export to CSV", command=self.export_transactions,
+                 bg=self.COLORS['secondary'], fg='white',
+                 font=("Segoe UI", 9), cursor="hand2").pack(side="right", padx=10)
+        
+        # Treeview for transactions
+        columns = ("Date", "Type", "Amount", "Recipient")
+        self.tree = ttk.Treeview(history_frame, columns=columns, show="headings", height=12)
+        
+        # Configure columns
+        self.tree.heading("Date", text="Date")
+        self.tree.heading("Type", text="Type")
+        self.tree.heading("Amount", text="Amount (USD)")
+        self.tree.heading("Recipient", text="Recipient")
+        
+        self.tree.column("Date", width=150)
+        self.tree.column("Type", width=100)
+        self.tree.column("Amount", width=120, anchor='e')
+        self.tree.column("Recipient", width=150)
+        
+        # Configure treeview style
+        style = ttk.Style()
+        style.configure("Treeview", rowheight=25, font=("Segoe UI", 10))
+        style.configure("Treeview.Heading", font=("Segoe UI", 10, "bold"))
+        
+        # Scrollbar
+        scrollbar = ttk.Scrollbar(history_frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scrollbar.set)
+        
+        self.tree.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=10)
+        scrollbar.pack(side="right", fill="y", padx=(0, 10), pady=10)
+        
+        # Logout button
+        logout_btn = tk.Button(self.dashboard, text="🚪 Sign Out", command=self.logout,
+                               bg=self.COLORS['danger'], fg='white',
+                               font=("Segoe UI", 10, "bold"), width=15,
+                               relief="flat", cursor="hand2")
+        logout_btn.pack(pady=10)
+        
+        self.update_dashboard()
+        self.dashboard.mainloop()
+    
+    def update_dashboard(self):
+        """Update balance and transaction list with proper formatting"""
+        # Update balance with proper number formatting
+        balance = self.current_user.wallet.get_balance()
+        formatted_balance = self.format_currency(balance)
+        self.balance_label.config(text=formatted_balance)
+        
+        # Update transaction treeview
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        
+        for t in reversed(self.current_user.wallet.transactions):
+            # Format amount with proper currency display
+            formatted_amount = f"${t.amount:,.2f}"
+            
+            # Add +/- signs for better visualization
+            if t.type == "Deposit":
+                display_amount = f"+{formatted_amount}"
+            elif t.type == "Withdrawal":
+                display_amount = f"-{formatted_amount}"
+            elif t.type == "Transfer":
+                display_amount = f"-{formatted_amount}"
+            else:
+                display_amount = formatted_amount
+            
+            self.tree.insert("", "end", values=(
+                t.date, 
+                t.type, 
+                display_amount, 
+                t.target or "—"
+            ))
+    
+    def refresh_balance(self):
+        """Refresh balance display with proper formatting"""
+        if self.current_user:
+            balance = self.current_user.wallet.get_balance()
+            formatted_balance = self.format_currency(balance)
+            self.balance_label.config(text=formatted_balance)
+    
+    # ========== Receipt Window ==========
+    def show_receipt_window(self, transaction):
+        """Display receipt in a beautiful separate window"""
+        receipt_win = tk.Toplevel(self.dashboard)
+        receipt_win.title("Transaction Receipt")
+        receipt_win.configure(bg=self.COLORS['light'])
+        self.center_window(receipt_win, 550, 500)
+        receipt_win.grab_set()
+        
+        # Main container
+        main_frame = tk.Frame(receipt_win, bg=self.COLORS['white'], relief="flat", bd=0)
+        main_frame.pack(expand=True, fill="both", padx=20, pady=20)
+        
+        # Header
+        header_frame = tk.Frame(main_frame, bg=self.COLORS['primary'], height=80)
+        header_frame.pack(fill="x", pady=(0, 20))
+        header_frame.pack_propagate(False)
+        
+        tk.Label(header_frame, text="🧾 TRANSACTION RECEIPT", 
+                 font=("Segoe UI", 16, "bold"), 
+                 bg=self.COLORS['primary'], fg="white").pack(expand=True)
+        
+        # Receipt content
+        receipt_text = tk.Text(main_frame, font=("Courier", 10), 
+                               bg=self.COLORS['white'], fg=self.COLORS['dark'],
+                               wrap="word", padx=20, pady=20, height=15)
+        receipt_text.pack(expand=True, fill="both", pady=10)
+        receipt_text.insert('1.0', transaction.generate_receipt())
+        receipt_text.config(state='disabled')
+        
+        # Buttons
+        buttons_frame = tk.Frame(main_frame, bg=self.COLORS['white'])
+        buttons_frame.pack(fill="x", pady=10)
+        
+        def print_receipt():
+            try:
+                filename = f"receipt_{self.current_user.username}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
+                with open(filename, 'w', encoding='utf-8') as f:
+                    f.write(transaction.generate_receipt())
+                messagebox.showinfo("Success", f"Receipt saved to {filename}")
+            except Exception as e:
+                messagebox.showerror("Error", f"Failed to save: {str(e)}")
+        
+        tk.Button(buttons_frame, text="💾 Save Receipt", command=print_receipt,
+                  bg=self.COLORS['secondary'], fg='white',
+                  font=("Segoe UI", 10, "bold"), padx=20, cursor="hand2").pack(side="left", padx=5, expand=True)
+        
+        tk.Button(buttons_frame, text="✖ Close", command=receipt_win.destroy,
+                  bg=self.COLORS['danger'], fg='white',
+                  font=("Segoe UI", 10, "bold"), padx=20, cursor="hand2").pack(side="right", padx=5, expand=True)
+    
+    # ========== Summary Window ==========
+    def show_summary(self):
+        """Show beautifully formatted account summary with statistics"""
+        total_in, total_out = self.current_user.wallet.get_transactions_summary()
+        balance = self.current_user.wallet.get_balance()
+        transaction_count = len(self.current_user.wallet.transactions)
+        
+        # Calculate average transaction
+        avg_transaction = (total_in + total_out) / transaction_count if transaction_count > 0 else 0
+        
+        # Create summary window instead of messagebox
+        summary_win = tk.Toplevel(self.dashboard)
+        summary_win.title("Account Summary")
+        summary_win.configure(bg=self.COLORS['light'])
+        self.center_window(summary_win, 550, 600)
+        summary_win.grab_set()
+        
+        # Main container
+        main_frame = tk.Frame(summary_win, bg=self.COLORS['white'], relief="flat", bd=0)
+        main_frame.pack(expand=True, fill="both", padx=20, pady=20)
+        
+        # Header
+        header_frame = tk.Frame(main_frame, bg=self.COLORS['primary'], height=100)
+        header_frame.pack(fill="x", pady=(0, 20))
+        header_frame.pack_propagate(False)
+        
+        tk.Label(header_frame, text="📊 ACCOUNT SUMMARY", 
+                 font=("Segoe UI", 18, "bold"), 
+                 bg=self.COLORS['primary'], fg="white").pack(expand=True)
+        
+        # User Info Card
+        info_frame = tk.Frame(main_frame, bg=self.COLORS['light'], relief="solid", bd=1)
+        info_frame.pack(fill="x", pady=(0, 15), padx=10)
+        
+        tk.Label(info_frame, text="👤 USER INFORMATION", 
+                 font=("Segoe UI", 12, "bold"), 
+                 bg=self.COLORS['light'], fg=self.COLORS['primary']).pack(anchor="w", padx=15, pady=(10, 5))
+        
+        tk.Label(info_frame, text=f"Username: {self.current_user.username}", 
+                 font=("Segoe UI", 11), bg=self.COLORS['light']).pack(anchor="w", padx=15, pady=2)
+        
+        tk.Label(info_frame, text=f"Member Since: {self.current_user.created_at}", 
+                 font=("Segoe UI", 11), bg=self.COLORS['light']).pack(anchor="w", padx=15, pady=2)
+        
+        # Balance Card
+        balance_frame = tk.Frame(main_frame, bg=self.COLORS['secondary'], relief="solid", bd=0)
+        balance_frame.pack(fill="x", pady=(0, 15), padx=10)
+        
+        tk.Label(balance_frame, text="💰 CURRENT BALANCE", 
+                 font=("Segoe UI", 12, "bold"), 
+                 bg=self.COLORS['secondary'], fg="white").pack(anchor="center", pady=(10, 5))
+        
+        tk.Label(balance_frame, text=self.format_currency(balance), 
+                 font=("Segoe UI", 28, "bold"), 
+                 bg=self.COLORS['secondary'], fg="white").pack(anchor="center", pady=5)
+        
+        # Statistics Grid
+        stats_frame = tk.Frame(main_frame, bg=self.COLORS['white'])
+        stats_frame.pack(fill="both", expand=True, pady=10)
+        
+        # Row 1
+        row1 = tk.Frame(stats_frame, bg=self.COLORS['white'])
+        row1.pack(fill="x", pady=5)
+        
+        # Total Deposits
+        deposit_frame = tk.Frame(row1, bg=self.COLORS['success'], relief="solid", bd=0)
+        deposit_frame.pack(side="left", expand=True, fill="both", padx=5)
+        
+        tk.Label(deposit_frame, text="📈 TOTAL DEPOSITS", 
+                 font=("Segoe UI", 10, "bold"), 
+                 bg=self.COLORS['success'], fg="white").pack(pady=(10, 2))
+        tk.Label(deposit_frame, text=self.format_currency(total_in), 
+                 font=("Segoe UI", 14, "bold"), 
+                 bg=self.COLORS['success'], fg="white").pack(pady=(0, 10))
+        
+        # Total Withdrawals
+        withdraw_frame = tk.Frame(row1, bg=self.COLORS['warning'], relief="solid", bd=0)
+        withdraw_frame.pack(side="left", expand=True, fill="both", padx=5)
+        
+        tk.Label(withdraw_frame, text="📉 TOTAL WITHDRAWALS", 
+                 font=("Segoe UI", 10, "bold"), 
+                 bg=self.COLORS['warning'], fg="white").pack(pady=(10, 2))
+        tk.Label(withdraw_frame, text=self.format_currency(total_out), 
+                 font=("Segoe UI", 14, "bold"), 
+                 bg=self.COLORS['warning'], fg="white").pack(pady=(0, 10))
+        
+        # Row 2
+        row2 = tk.Frame(stats_frame, bg=self.COLORS['white'])
+        row2.pack(fill="x", pady=5)
+        
+        # Transaction Count
+        count_frame = tk.Frame(row2, bg=self.COLORS['primary'], relief="solid", bd=0)
+        count_frame.pack(side="left", expand=True, fill="both", padx=5)
+        
+        tk.Label(count_frame, text="🔄 TRANSACTIONS", 
+                 font=("Segoe UI", 10, "bold"), 
+                 bg=self.COLORS['primary'], fg="white").pack(pady=(10, 2))
+        tk.Label(count_frame, text=f"{transaction_count}", 
+                 font=("Segoe UI", 14, "bold"), 
+                 bg=self.COLORS['primary'], fg="white").pack(pady=(0, 10))
+        
+        # Average Transaction
+        avg_frame = tk.Frame(row2, bg=self.COLORS['secondary'], relief="solid", bd=0)
+        avg_frame.pack(side="left", expand=True, fill="both", padx=5)
+        
+        tk.Label(avg_frame, text="📊 AVG TRANSACTION", 
+                 font=("Segoe UI", 10, "bold"), 
+                 bg=self.COLORS['secondary'], fg="white").pack(pady=(10, 2))
+        tk.Label(avg_frame, text=self.format_currency(avg_transaction), 
+                 font=("Segoe UI", 14, "bold"), 
+                 bg=self.COLORS['secondary'], fg="white").pack(pady=(0, 10))
+        
+        # Buttons Frame
+        buttons_frame = tk.Frame(main_frame, bg=self.COLORS['white'])
+        buttons_frame.pack(fill="x", pady=20)
+        
+        # Print Summary Button
+        print_btn = tk.Button(buttons_frame, text="🖨️ Save Summary", 
+                              command=self.print_summary,
+                              bg=self.COLORS['secondary'], fg='white',
+                              font=("Segoe UI", 10, "bold"), 
+                              padx=20, pady=5, cursor="hand2")
+        print_btn.pack(side="left", padx=10, expand=True)
+        
+        # Close Button
+        close_btn = tk.Button(buttons_frame, text="✖ Close", 
+                              command=summary_win.destroy,
+                              bg=self.COLORS['danger'], fg='white',
+                              font=("Segoe UI", 10, "bold"), 
+                              padx=20, pady=5, cursor="hand2")
+        close_btn.pack(side="right", padx=10, expand=True)
+    
+    def print_summary(self):
+        """Print or save summary as text file"""
+        total_in, total_out = self.current_user.wallet.get_transactions_summary()
+        balance = self.current_user.wallet.get_balance()
+        transaction_count = len(self.current_user.wallet.transactions)
+        
+        # Create summary text
+        summary_text = []
+        summary_text.append("=" * 50)
+        summary_text.append(" " * 15 + "DIGITAL WALLET SUMMARY")
+        summary_text.append("=" * 50)
+        summary_text.append(f"Username: {self.current_user.username}")
+        summary_text.append(f"Member Since: {self.current_user.created_at}")
+        summary_text.append("-" * 50)
+        summary_text.append(f"Current Balance: {self.format_currency(balance)}")
+        summary_text.append(f"Total Deposits: {self.format_currency(total_in)}")
+        summary_text.append(f"Total Withdrawals: {self.format_currency(total_out)}")
+        summary_text.append(f"Total Transactions: {transaction_count}")
+        summary_text.append("=" * 50)
+        summary_text.append("Generated on: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        summary_text.append("Thank you for using Digital Wallet!")
+        
+        # Save to file
+        filename = f"summary_{self.current_user.username}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
+        try:
+            with open(filename, 'w', encoding='utf-8') as f:
+                f.write("\n".join(summary_text))
+            messagebox.showinfo("Success", f"Summary saved to {filename}")
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to save: {str(e)}")
+    
+    # ========== Transaction Methods ==========
+    def deposit(self):
+        """Handle deposit transaction with proper number formatting"""
+        try:
+            amount = float(self.amount_entry.get())
+            
+            # Validate amount
+            if amount <= 0:
+                messagebox.showerror("Error", "Please enter a positive amount")
+                return
+            
+            success, msg = self.current_user.wallet.deposit(amount)
+            if success:
+                self.save_data()
+                self.refresh_balance()
+                self.update_dashboard()
+                self.amount_entry.delete(0, tk.END)
+                
+                # Show receipt window
+                if messagebox.askyesno("Transaction Complete", 
+                                       f"✅ {msg}\n\nNew Balance: {self.format_currency(self.current_user.wallet.get_balance())}\n\nWould you like to view receipt?"):
+                    last_transaction = self.current_user.wallet.transactions[-1]
+                    self.show_receipt_window(last_transaction)
+                else:
+                    messagebox.showinfo("Success", msg)
+            else:
+                messagebox.showinfo("Transaction Failed", f"❌ {msg}")
+                
+        except ValueError:
+            messagebox.showerror("Error", "Please enter a valid amount")
+        except Exception as e:
+            messagebox.showerror("Error", f"An error occurred: {str(e)}")
+    
+    def withdraw(self):
+        """Handle withdrawal transaction with proper number formatting"""
+        try:
+            amount = float(self.amount_entry.get())
+            
+            if amount <= 0:
+                messagebox.showerror("Error", "Please enter a positive amount")
+                return
+            
+            success, msg = self.current_user.wallet.withdraw(amount)
+            if success:
+                self.save_data()
+                self.refresh_balance()
+                self.update_dashboard()
+                self.amount_entry.delete(0, tk.END)
+                
+                # Show receipt window
+                if messagebox.askyesno("Transaction Complete", 
+                                       f"✅ {msg}\n\nRemaining Balance: {self.format_currency(self.current_user.wallet.get_balance())}\n\nWould you like to view receipt?"):
+                    last_transaction = self.current_user.wallet.transactions[-1]
+                    self.show_receipt_window(last_transaction)
+                else:
+                    messagebox.showinfo("Success", msg)
+            else:
+                messagebox.showinfo("Transaction Failed", f"❌ {msg}")
+                
+        except ValueError:
+            messagebox.showerror("Error", "Please enter a valid amount")
+    
+    def transfer(self):
+        """Handle transfer transaction with proper number formatting"""
+        try:
+            amount = float(self.amount_entry.get())
+            target_name = self.target_entry.get().strip()
+            
+            if amount <= 0:
+                messagebox.showerror("Error", "Please enter a positive amount")
+                return
+            
+            if target_name not in self.users:
+                messagebox.showerror("Error", f"User '{target_name}' not found")
+                return
+            
+            if target_name == self.current_user.username:
+                messagebox.showerror("Error", "Cannot transfer to yourself")
+                return
+            
+            target_user = self.users[target_name]
+            success, msg = self.current_user.wallet.transfer(amount, target_user.wallet, target_name)
+            
+            if success:
+                self.save_data()
+                self.refresh_balance()
+                self.update_dashboard()
+                self.amount_entry.delete(0, tk.END)
+                self.target_entry.delete(0, tk.END)
+                
+                # Show receipt window
+                if messagebox.askyesno("Transaction Complete", 
+                                       f"✅ {msg}\n\nRemaining Balance: {self.format_currency(self.current_user.wallet.get_balance())}\n\nWould you like to view receipt?"):
+                    last_transaction = self.current_user.wallet.transactions[-1]
+                    self.show_receipt_window(last_transaction)
+                else:
+                    messagebox.showinfo("Success", msg)
+            else:
+                messagebox.showinfo("Transaction Failed", f"❌ {msg}")
+                
+        except ValueError:
+            messagebox.showerror("Error", "Please enter a valid amount")
+    
+    def change_pin(self):
+        """Change user's PIN"""
+        change_win = tk.Toplevel(self.dashboard)
+        change_win.title("Change PIN")
+        change_win.configure(bg=self.COLORS['light'])
+        self.center_window(change_win, 400, 450)
+        change_win.grab_set()
+        
+        main_frame = tk.Frame(change_win, bg=self.COLORS['white'], relief="flat")
+        main_frame.pack(expand=True, fill="both", padx=20, pady=20)
+        
+        tk.Label(main_frame, text="🔑 Change PIN", 
+                font=("Segoe UI", 18, "bold"), 
+                bg=self.COLORS['white'], fg=self.COLORS['primary']).pack(pady=20)
+        
+        form_frame = tk.Frame(main_frame, bg=self.COLORS['white'])
+        form_frame.pack(pady=20)
+        
+        # Current PIN
+        tk.Label(form_frame, text="Current PIN", font=("Segoe UI", 11), 
+                bg=self.COLORS['white']).pack(anchor="w", pady=(0, 5))
+        old_pin_entry = tk.Entry(form_frame, show="●", font=("Segoe UI", 11), width=25)
+        old_pin_entry.pack(pady=(0, 15))
+        
+        # New PIN
+        tk.Label(form_frame, text="New PIN (4 digits)", font=("Segoe UI", 11), 
+                bg=self.COLORS['white']).pack(anchor="w", pady=(0, 5))
+        new_pin_entry = tk.Entry(form_frame, show="●", font=("Segoe UI", 11), width=25)
+        new_pin_entry.pack(pady=(0, 15))
+        
+        # Confirm PIN
+        tk.Label(form_frame, text="Confirm New PIN", font=("Segoe UI", 11), 
+                bg=self.COLORS['white']).pack(anchor="w", pady=(0, 5))
+        confirm_entry = tk.Entry(form_frame, show="●", font=("Segoe UI", 11), width=25)
+        confirm_entry.pack(pady=(0, 20))
+        
+        def update_pin():
+            old_pin = old_pin_entry.get()
+            new_pin = new_pin_entry.get()
+            confirm = confirm_entry.get()
+            
+            if new_pin != confirm:
+                messagebox.showerror("Error", "New PINs do not match")
+                return
+            
+            success, msg = self.current_user.change_pin(old_pin, new_pin)
+            if success:
+                self.save_data()
+                messagebox.showinfo("Success", msg)
+                change_win.destroy()
+            else:
+                messagebox.showerror("Error", msg)
+        
+        tk.Button(form_frame, text="Update PIN", command=update_pin,
+                 bg=self.COLORS['success'], fg='white',
+                 font=("Segoe UI", 11, "bold"), width=20).pack(pady=10)
+    
+    def export_transactions(self):
+        """Export transactions to CSV file"""
+        try:
+            from datetime import datetime
+            filename = f"transactions_{self.current_user.username}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+            
+            with open(filename, 'w', encoding='utf-8', newline='') as f:
+                import csv
+                writer = csv.writer(f)
+                writer.writerow(['Date', 'Type', 'Amount', 'Recipient'])
+                
+                for t in self.current_user.wallet.transactions:
+                    writer.writerow([t.date, t.type, f"{t.amount:.2f}", t.target or ''])
+            
+            messagebox.showinfo("Success", f"Transactions exported to {filename}")
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to export: {str(e)}")
+    
+    def logout(self):
+        """Handle logout"""
+        if messagebox.askyesno("Confirm", "Are you sure you want to sign out?"):
+            self.save_data()
+            self.dashboard.destroy()
+            self.create_login_window()
+
+
+# =========================
+# Run Application
+# =========================
+if __name__ == "__main__":
+    app = DigitalWalletApp()
